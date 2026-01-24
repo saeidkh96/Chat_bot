@@ -61,7 +61,9 @@ After installation, pull a model (e.g.):
 ```bash
 ollama pull llama3.1
 
-Configuration (Windows)
+---
+
+#Configuration (Windows)
 
 The script assumes Ollama is installed at:
 C:\Users\<your-username>\AppData\Local\Programs\Ollama\ollama.exe
@@ -85,7 +87,9 @@ Reasonable Parrots (Option A, Ollama). Type 'exit' to quit.
 
 Type a statement or question to begin the dialogue.
 
-Example input
+---
+
+#Example input
 I think using LLMs in exams is fine because everyone does it.
 Example output
 Aristotelian: That reasoning seems to rely on an appeal to popularity. 
