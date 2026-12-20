@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import List, Dict, Literal, Optional, Tuple, TypedDict
+import json
+import os
 import random
 import re
-import json
-from datetime import datetime, timezone
+import shutil
 import subprocess
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal, TypedDict
 
-# OLLAMA
-OLLAMA_EXE = r"C:\Users\saeed khalilian\AppData\Local\Programs\Ollama\ollama.exe"
-OLLAMA_MODEL = "llama3.1"   # must match `ollama list`
+DEFAULT_MODEL = "llama3.1"
 Parrot = Literal["Socratic", "Cynical", "Eclectic", "Aristotelian"]
 SYSTEM_PROMPT = """You are a "Reasonable Parrots" assistant implementing four argumentative roles.
 
@@ -31,6 +33,7 @@ PARROT: <Socratic|Cynical|Eclectic|Aristotelian>
 TEXT: <your message>
 """
 
+
 class TurnLog(TypedDict):
     turn: int
     user: str
@@ -38,16 +41,21 @@ class TurnLog(TypedDict):
     text: str
     raw: str
     timestamp: str
+
+
 @dataclass
 class DialogueState:
-    messages: List[Dict[str, str]] = field(default_factory=list)
-    last_parrot: Optional[Parrot] = None
+    messages: list[dict[str, str]] = field(default_factory=list)
+    last_parrot: Parrot | None = None
     turn_index: int = 0
-def choose_next_parrot(last: Optional[Parrot]) -> Parrot:
-    parrots: List[Parrot] = ["Socratic", "Cynical", "Eclectic", "Aristotelian"]
+
+
+def choose_next_parrot(last: Parrot | None) -> Parrot:
+    parrots: list[Parrot] = ["Socratic", "Cynical", "Eclectic", "Aristotelian"]
     if last in parrots:
         parrots.remove(last)
     return random.choice(parrots)
+
 
 def build_controller_message(user_text: str, next_parrot: Parrot) -> str:
     return (
@@ -56,10 +64,15 @@ def build_controller_message(user_text: str, next_parrot: Parrot) -> str:
         f"- User said: {user_text}\n"
         f"Instruction: Respond ONLY as that parrot and follow the exact output format.\n"
     )
-PARROT_RE = re.compile(r"PARROT:\s*(Socratic|Cynical|Eclectic|Aristotelian)", re.IGNORECASE)
+
+
+PARROT_RE = re.compile(
+    r"PARROT:\s*(Socratic|Cynical|Eclectic|Aristotelian)", re.IGNORECASE
+)
 TEXT_RE = re.compile(r"TEXT:\s*(.+)", re.IGNORECASE | re.DOTALL)
 
-def parse_parrot_response(raw: str, fallback_parrot: Parrot) -> Tuple[Parrot, str]:
+
+def parse_parrot_response(raw: str, fallback_parrot: Parrot) -> tuple[Parrot, str]:
     parrot_match = PARROT_RE.search(raw)
     text_match = TEXT_RE.search(raw)
 
@@ -80,21 +93,39 @@ def parse_parrot_response(raw: str, fallback_parrot: Parrot) -> Tuple[Parrot, st
     else:
         text = raw.strip()
 
-    if "?" not in text:
+    if not any(mark in text for mark in ("?", "؟", "？")):
         text += " What is your main reason for that?"
 
     return parrot, text
 
-# MODEL CALL (OLLAMA)
 
-def llm_chat(messages: List[Dict[str, str]]) -> str:
-    prompt = ""
-    for m in messages:
-        prompt += f"{m['role'].upper()}:\n{m['content']}\n\n"
+def resolve_ollama() -> str:
+    """Respect explicit configuration, then check PATH and the Windows installer."""
+    override = os.getenv("OLLAMA_EXE", "").strip()
+    if override:
+        executable = shutil.which(os.path.expanduser(override))
+        if not executable:
+            raise FileNotFoundError("OLLAMA_EXE does not point to an executable.")
+        return executable
+
+    executable = shutil.which("ollama")
+    if executable:
+        return executable
+    local = os.getenv("LOCALAPPDATA")
+    if local:
+        candidate = Path(local) / "Programs" / "Ollama" / "ollama.exe"
+        if candidate.is_file():
+            return str(candidate)
+    raise FileNotFoundError("Install Ollama or set OLLAMA_EXE to its executable path.")
+
+
+def llm_chat(messages: list[dict[str, str]]) -> str:
+    model = os.getenv("OLLAMA_MODEL", "").strip() or DEFAULT_MODEL
+    prompt = "".join(f"{m['role'].upper()}:\n{m['content']}\n\n" for m in messages)
 
     # Force UTF-8 decoding to avoid Windows cp1252 UnicodeDecodeError
     result = subprocess.run(
-        [OLLAMA_EXE, "run", OLLAMA_MODEL],
+        [resolve_ollama(), "run", model],
         input=prompt,
         capture_output=True,
         text=True,
@@ -102,18 +133,27 @@ def llm_chat(messages: List[Dict[str, str]]) -> str:
         errors="replace",
         check=True,
     )
-    return result.stdout.strip()
+    response = result.stdout.strip()
+    if not response:
+        raise ValueError("Ollama returned an empty response.")
+    return response
 
 
 def parrot_turn(state: DialogueState, user_text: str) -> TurnLog:
-    if not state.messages:
-        state.messages.append({"role": "system", "content": SYSTEM_PROMPT})
+    # Commit a turn only after a successful response.
+    messages = state.messages.copy() or [{"role": "system", "content": SYSTEM_PROMPT}]
     next_parrot = choose_next_parrot(state.last_parrot)
-    state.messages.append({"role": "user", "content": build_controller_message(user_text, next_parrot)})
-    raw = llm_chat(state.messages)
+    messages.append(
+        {
+            "role": "user",
+            "content": build_controller_message(user_text, next_parrot),
+        }
+    )
+    raw = llm_chat(messages)
     parrot, text = parse_parrot_response(raw, fallback_parrot=next_parrot)
     assistant_msg = f"PARROT: {parrot}\nTEXT: {text}"
-    state.messages.append({"role": "assistant", "content": assistant_msg})
+    messages.append({"role": "assistant", "content": assistant_msg})
+    state.messages = messages
     state.last_parrot = parrot
     state.turn_index += 1
 
@@ -127,29 +167,58 @@ def parrot_turn(state: DialogueState, user_text: str) -> TurnLog:
     }
 
 
-def run_cli():
-    state = DialogueState()
-    logs: List[TurnLog] = []
-    print("Reasonable Parrots (Option A, Ollama). Type 'exit' to quit.\n")
+def save_dialogue(logs: list[TurnLog]) -> Path:
+    """Use the original filename when available and never overwrite a session."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    path = Path("parrot_dialogue_log.json")
+    index = 0
     while True:
-        user = input("You: ").strip()
-        if user.lower() in {"exit", "quit"}:
-            break
-
-        result = parrot_turn(state, user)
-        logs.append(result)
-
-        print(f"\n{result['parrot']}: {result['text']}\n")
-
-    with open("parrot_dialogue_log.json", "w", encoding="utf-8") as f:
-        json.dump(logs, f, indent=2, ensure_ascii=False)
-
-    print("Dialogue saved to parrot_dialogue_log.json")
+        try:
+            with path.open("x", encoding="utf-8") as file:
+                json.dump(logs, file, indent=2, ensure_ascii=False)
+            return path
+        except FileExistsError:
+            index += 1
+            path = Path(f"parrot_dialogue_log_{stamp}_{index}.json")
 
 
+def run_cli() -> int:
+    state = DialogueState()
+    logs: list[TurnLog] = []
+    print("Reasonable Parrots (Ollama). Type 'exit' to quit.\\n")
+    status = 0
+    try:
+        while True:
+            user = input("You: ").strip()
+            if user.lower() in {"exit", "quit"}:
+                break
+            if not user:
+                continue
+            result = parrot_turn(state, user)
+            logs.append(result)
+            print(f"\\n{result['parrot']}: {result['text']}\\n")
+    except (EOFError, KeyboardInterrupt):
+        print()
+    except subprocess.CalledProcessError as error:
+        print(
+            f"Ollama exited with code {error.returncode}. "
+            "Check the local service and verify OLLAMA_MODEL with 'ollama list'.",
+            file=sys.stderr,
+        )
+        status = 1
+    except (OSError, ValueError) as error:
+        print(f"Could not complete the turn. {error}", file=sys.stderr)
+        status = 1
 
-
+    if logs:
+        try:
+            path = save_dialogue(logs)
+        except OSError as error:
+            print(f"Could not save the dialogue. {error}", file=sys.stderr)
+            return 1
+        print(f"Dialogue saved to {path}")
+    return status
 
 
 if __name__ == "__main__":
-    run_cli()
+    raise SystemExit(run_cli())

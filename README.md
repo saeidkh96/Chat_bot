@@ -62,113 +62,54 @@ The prototype uses **one local LLM instance** (via Ollama) and enforces role beh
 
 ---
 
+## Run locally
 
-## Requirements
+Use Python 3.10 or later and install [Ollama](https://ollama.com/download). The script uses only the Python standard library. Start Ollama and run the following commands in the repository directory.
 
-
-- Python **3.10+** (tested with Python 3.14)
-- Ollama (local LLM runtime)
-
-
-### Install Ollama
-Download and install from:
-
-https://ollama.com/download
-
-
-
-After installation, pull a model (e.g.):
 ```bash
 ollama pull llama3.1
-Configuration (Windows)
-
-The script assumes Ollama is installed at:
-
-C:\Users\<your-username>\AppData\Local\Programs\Ollama\ollama.exe
-
-If your path differs, update this line in the script:
-
-OLLAMA_EXE = r"C:\Path\To\Ollama\ollama.exe"
-
-Ensure the model name matches the output of:
-
 ollama list
-Running the Prototype
-
-From the project directory:
-
 python Single-call.py
+```
 
-You should see:
+Try a statement such as “I think using LLMs in exams is fine because everyone does it.” Continue the conversation or type `exit` or `quit` to finish.
 
-Reasonable Parrots (Option A, Ollama). Type 'exit' to quit.
+### Configuration
 
-Type a statement or question to begin the dialogue.
+The script checks `OLLAMA_EXE` first, then looks for `ollama` on your PATH and finally checks the per-user Windows installation under `LOCALAPPDATA`. An invalid explicit override stops the command. Use `OLLAMA_MODEL` to select a model listed by `ollama list`. The default is `llama3.1`.
 
-Example input
-I think using LLMs in exams is fine because everyone does it.
-Example output
-Aristotelian: That reasoning seems to rely on an appeal to popularity. 
-What reasons do you have that directly support the claim that this practice is acceptable?
+PowerShell example for a custom installation
 
-Type your response to continue the dialogue.
+```powershell
+$env:OLLAMA_EXE = "D:\Tools\Ollama\ollama.exe"
+$env:OLLAMA_MODEL = "llama3.1"
+python Single-call.py
+```
 
-Output and Logging
+On macOS or Linux, a single command can select an installed model.
 
-All dialogue turns are stored in:
+```bash
+OLLAMA_MODEL=llama3.1 python3 Single-call.py
+```
 
-parrot_dialogue_log.json
+## Dialogue logs
 
-Each turn includes:
+The first completed session is saved to `parrot_dialogue_log.json` in the working directory. Later sessions use a UTC timestamp and a counter to avoid replacing an existing file. Empty sessions create no files. If you interrupt a conversation or the model fails, the program still attempts to save completed turns.
 
-turn index
+Logs contain the user input, role, model response, raw output, turn number and UTC timestamp in plain text. They are ignored by Git. Review them before sharing research examples.
 
-user input
+## Offline tests
 
-active parrot role
+```bash
+python -m unittest -v
+```
 
-model response
+The tests use simulated model replies and need no running Ollama service.
 
-raw model output
+## Research scope
 
-UTC timestamp
+This teaching and research prototype illustrates role-based prompts for dialogue. It does not evaluate model performance or establish improvements in reasoning.
 
-This log is intended for:
+## License
 
-extracting illustrative dialogue excerpts,
-
-qualitative analysis,
-
-inclusion as examples in an academic paper.
-
-Design Scope and Limitations
-
-This prototype:
-
-does not evaluate model performance,
-
-does not compare models,
-
-does not claim improved reasoning or correctness.
-
-Instead, it serves as a proof-of-concept demonstrating how prompt-based role conditioning can structure human–LLM dialogue in line with principles from argumentation theory.
-
-Intended Use
-
-Research prototyping
-
-Illustrative examples for academic papers
-
-Exploring alternative interaction designs for LLMs
-
-Teaching and discussion of argumentation-aware AI systems
-
-License
-
-This project is provided for academic and research purposes.
-
-
-
----
-
-Saeid Khalilian
+[MIT](LICENSE) · Saeid Khalilian
